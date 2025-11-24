@@ -1,0 +1,9 @@
+# FRRouting daemons configuration for P1 (Core)
+zebra=yes
+isisd=yes
+ldpd=yes
+
+vtysh_enable=yes
+zebra_options="  -A 127.0.0.1 -s 90000000"
+isisd_options="  -A 127.0.0.1"
+ldpd_options="   -A 127.0.0.1"

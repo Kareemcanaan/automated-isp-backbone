@@ -1,0 +1,296 @@
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                    ISP BACKBONE SIMULATION ARCHITECTURE                      ║
+║                   BGP/MPLS Traffic Engineering with GRE Backup               ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              PHYSICAL TOPOLOGY                               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+    Client_A                                                    Client_B
+   10.1.1.1/24                                                 10.2.2.1/24
+       │                                                            │
+       │ eth1                                                  eth1 │
+       │                                                            │
+   ┌───▼────┐                                                  ┌───▼────┐
+   │        │                                                  │        │
+   │  PE1   │                                                  │  PE2   │
+   │ Edge   │                                                  │ Edge   │
+   │ Router │                                                  │ Router │
+   │        │                                                  │        │
+   └───┬────┘                                                  └───┬────┘
+       │ eth2                                                  eth2 │
+       │ 10.0.12.1/30                                  10.0.23.2/30 │
+       │                                                            │
+       │                    ┌──────────┐                           │
+       └────────────────────┤    P1    ├───────────────────────────┘
+                            │   Core   │
+                            │  Router  │
+                            └──────────┘
+                         eth1 │      │ eth2
+                    10.0.12.2/30    10.0.23.1/30
+
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            PROTOCOL STACK LAYERS                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║ Layer 4: BGP (Overlay)                                                    ║
+║ ┌─────────────────────────────────────────────────────────────────────┐   ║
+║ │  PE1 (1.1.1.1) ◄──────── iBGP Session ────────► PE2 (3.3.3.3)      │   ║
+║ │  AS 65000                                         AS 65000           │   ║
+║ │  Advertises: 10.1.1.0/24                 Advertises: 10.2.2.0/24    │   ║
+║ └─────────────────────────────────────────────────────────────────────┘   ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+                                    │
+                                    ▼
+╔═══════════════════════════════════════════════════════════════════════════╗
+║ Layer 2.5: MPLS (Primary Transport)                                      ║
+║ ┌─────────────────────────────────────────────────────────────────────┐   ║
+║ │  PE1 ──[Push Label]──► P1 ──[Swap Label]──► PE2 ──[Pop Label]──►   │   ║
+║ │  LDP: 1.1.1.1          LDP: 2.2.2.2          LDP: 3.3.3.3           │   ║
+║ │  Label Switched Path (LSP) for high-speed forwarding                │   ║
+║ └─────────────────────────────────────────────────────────────────────┘   ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+                                    │
+                                    ▼
+╔═══════════════════════════════════════════════════════════════════════════╗
+║ Layer 3: ISIS (Underlay IGP)                                             ║
+║ ┌─────────────────────────────────────────────────────────────────────┐   ║
+║ │  PE1 ◄────► P1 ◄────► PE2                                           │   ║
+║ │  NET: 49.0001.0000.0000.0001.00                                     │   ║
+║ │  NET: 49.0001.0000.0000.0002.00                                     │   ║
+║ │  NET: 49.0001.0000.0000.0003.00                                     │   ║
+║ │  Level-2 Only, Wide Metrics                                         │   ║
+║ └─────────────────────────────────────────────────────────────────────┘   ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                          GRE BACKUP TUNNEL (OVERLAY)                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+    PE1 (1.1.1.1)                                              PE2 (3.3.3.3)
+   ┌──────────┐                                                ┌──────────┐
+   │   tun0   │                                                │   tun0   │
+   │192.168   │                                                │192.168   │
+   │.100.1/30 │                                                │.100.2/30 │
+   └────┬─────┘                                                └────┬─────┘
+        │                                                           │
+        │         GRE Tunnel (IP-in-IP Encapsulation)              │
+        └───────────────────────────────────────────────────────────┘
+                    Activated when MPLS fails (AD=50)
+                    Default backup route (AD=250)
+
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         TRAFFIC FLOW SCENARIOS                               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║ SCENARIO 1: Normal Operation (MPLS Active)                               ║
+╠═══════════════════════════════════════════════════════════════════════════╣
+║                                                                           ║
+║  Client_A ──► PE1 ──[MPLS Label 100]──► P1 ──[MPLS Label 200]──► PE2    ║
+║                                                                    │       ║
+║                                                                    ▼       ║
+║                                                               Client_B     ║
+║                                                                           ║
+║  ✅ Optimal Path: 3 hops                                                  ║
+║  ✅ Latency: ~1ms                                                         ║
+║  ✅ Core router only switches labels (fast)                               ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║ SCENARIO 2: MPLS Failure - GRE Failover (Automated)                      ║
+╠═══════════════════════════════════════════════════════════════════════════╣
+║                                                                           ║
+║  Client_A ──► PE1 ──[GRE Tunnel]──► PE2 ──► Client_B                     ║
+║                 │                      │                                  ║
+║                 └──[Encap IP packet]───┘                                  ║
+║                                                                           ║
+║  ⚠️  Backup Path: 2 hops (bypasses P1)                                    ║
+║  ⚠️  Latency: ~2ms (encapsulation overhead)                               ║
+║  ✅ Automatic failover in 3-5 seconds                                     ║
+║  ✅ No manual intervention required                                       ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║ SCENARIO 3: Both MPLS and GRE Failed - IP Routing Fallback               ║
+╠═══════════════════════════════════════════════════════════════════════════╣
+║                                                                           ║
+║  Client_A ──► PE1 ──[ISIS Route]──► P1 ──[ISIS Route]──► PE2             ║
+║                                                              │             ║
+║                                                              ▼             ║
+║                                                          Client_B          ║
+║                                                                           ║
+║  ⚠️  Fallback Path: 3 hops                                                ║
+║  ⚠️  Latency: ~3ms (full routing lookup)                                  ║
+║  ⚠️  Core router must perform IP lookups (slower)                         ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                      AUTOMATED REMEDIATION WORKFLOW                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+    ┌─────────────────────────────────────────────────────────────────┐
+    │  network_validator.py (Continuous Monitoring)                   │
+    └───────────────────────────────┬─────────────────────────────────┘
+                                    │
+                                    ▼
+                    ┌───────────────────────────────┐
+                    │  Measure Packet Loss          │
+                    │  (10 pings Client_A → B)      │
+                    └───────────┬───────────────────┘
+                                │
+                    ┌───────────▼───────────┐
+                    │  Loss > 5% ?          │
+                    └───┬───────────────┬───┘
+                        │ NO            │ YES
+                        │               │
+                        ▼               ▼
+                ┌───────────┐   ┌──────────────────────┐
+                │  Report   │   │  Check GRE Tunnel    │
+                │  Success  │   │  Availability        │
+                └───────────┘   └──────┬───────────────┘
+                                       │
+                                       ▼
+                            ┌──────────────────────────┐
+                            │  Inject Static Routes    │
+                            │  via GRE (AD=50)         │
+                            │  PE1: 10.2.2.0/24 via    │
+                            │       192.168.100.2      │
+                            │  PE2: 10.1.1.0/24 via    │
+                            │       192.168.100.1      │
+                            └──────┬───────────────────┘
+                                   │
+                                   ▼
+                        ┌──────────────────────┐
+                        │  Wait 3s for         │
+                        │  Convergence         │
+                        └──────┬───────────────┘
+                               │
+                               ▼
+                    ┌──────────────────────────┐
+                    │  Re-measure Packet Loss  │
+                    └──────┬───────────────────┘
+                           │
+                ┌──────────▼──────────┐
+                │  Loss Improved?     │
+                └──┬──────────────┬───┘
+                   │ YES          │ NO
+                   │              │
+                   ▼              ▼
+        ┌──────────────────┐  ┌─────────────────┐
+        │  Log Success     │  │  Log Failure    │
+        │  Update Metrics  │  │  Alert Operator │
+        └──────────────────┘  └─────────────────┘
+
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         ROUTING TABLE COMPARISON                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║ PE1 Routing Table (Normal Operation)                                     ║
+╠═══════════════════════════════════════════════════════════════════════════╣
+║ Destination      Next Hop        Protocol    AD    Metric                ║
+║ 10.1.1.0/24      Null0            Static      1     0      (Local)       ║
+║ 10.2.2.0/24      10.0.12.2        BGP         200   0      (via MPLS)    ║
+║ 3.3.3.3/32       10.0.12.2        ISIS        115   20                   ║
+║ 192.168.100.2/30 tun0             Connected   0     0      (GRE backup)  ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║ PE1 Routing Table (After Remediation)                                    ║
+╠═══════════════════════════════════════════════════════════════════════════╣
+║ Destination      Next Hop        Protocol    AD    Metric                ║
+║ 10.1.1.0/24      Null0            Static      1     0      (Local)       ║
+║ 10.2.2.0/24      192.168.100.2    Static      50    0      (via GRE) ✅  ║
+║ 10.2.2.0/24      10.0.12.2        BGP         200   0      (backup)      ║
+║ 3.3.3.3/32       10.0.12.2        ISIS        115   20                   ║
+║ 192.168.100.2/30 tun0             Connected   0     0                    ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           KEY DESIGN DECISIONS                               │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+1. BGP-Free Core
+   ├─ P1 (Core) does NOT run BGP
+   ├─ Only PE routers maintain BGP sessions
+   ├─ Reduces state in core routers
+   └─ Industry standard for scalability
+
+2. ISIS over OSPF
+   ├─ Better scalability for large networks
+   ├─ Faster convergence
+   ├─ Simpler MPLS integration
+   └─ Used by most Tier-1 ISPs
+
+3. MPLS Primary, GRE Backup
+   ├─ MPLS: Fast label switching (optimal)
+   ├─ GRE: Simple IP encapsulation (reliable)
+   ├─ Automatic failover via routing metrics
+   └─ No manual intervention required
+
+4. Automated Remediation
+   ├─ Continuous health monitoring
+   ├─ Packet loss threshold: 5%
+   ├─ Automatic GRE activation
+   └─ Audit logging for compliance
+
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         PRODUCTION ENGINEER FEATURES                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+✅ Read-Only Validation
+   ├─ ISIS neighbor checks
+   ├─ MPLS LDP session verification
+   ├─ BGP peering status
+   └─ Path analysis (traceroute)
+
+✅ Read-Write Remediation
+   ├─ Automatic failure detection
+   ├─ Dynamic route injection
+   ├─ Failover orchestration
+   └─ Recovery verification
+
+✅ Observability
+   ├─ Real-time packet loss monitoring
+   ├─ Path type detection (MPLS/GRE/IP)
+   ├─ JSON audit logging
+   └─ Timestamped event tracking
+
+✅ Disaster Recovery
+   ├─ Simulated core failure (simulate_failure.sh)
+   ├─ Automatic GRE failover
+   ├─ Service restoration < 5 seconds
+   └─ Zero manual intervention
+
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              RESUME KEYWORDS                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+✅ BGP (Border Gateway Protocol)
+✅ MPLS (Multiprotocol Label Switching)
+✅ GRE (Generic Routing Encapsulation)
+✅ IPnIP (IP-in-IP Tunneling)
+✅ ISIS (Intermediate System to Intermediate System)
+✅ LDP (Label Distribution Protocol)
+✅ Traffic Engineering
+✅ Backbone Architecture
+✅ BGP-Free Core Design
+✅ Automated Remediation
+✅ Disaster Recovery
+✅ Production Engineering
+✅ Network Automation (Python)
+✅ Containerlab / Docker
+✅ FRRouting (FRR)
+
+═══════════════════════════════════════════════════════════════════════════════
